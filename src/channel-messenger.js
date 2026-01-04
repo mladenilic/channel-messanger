@@ -12,10 +12,10 @@ const ChannelMessenger = class {
 
   constructor(options = {}) {
     this.options = {
-      timeout: 2000,
+      timeout: 20,
       connection: {
-        retries: 10,
-        delay: 500,
+        retries: 5,
+        delay: 20,
       },
       ...options
     }
