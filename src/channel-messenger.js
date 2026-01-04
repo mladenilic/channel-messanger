@@ -66,6 +66,8 @@ const ChannelMessenger = class {
   }
 
   waitForConnection(target) {
+    if (this.connected) return Promise.reject(new Error('Already connected'));
+
     return new Promise((resolve) => {
       const handler = (event) => {
         if (!this.connected) {
@@ -133,6 +135,8 @@ const ChannelMessenger = class {
   #handleClose() {
     this.port.close();
     this.connected = false;
+    this.listeners.ack = {};
+    this.port = null;
   }
 
   #handleMessage(originalMessage) {
@@ -140,6 +144,10 @@ const ChannelMessenger = class {
 
     switch (message.opcode) {
       case ChannelMessenger.opcodes.CONNECT:
+        if (this.connected) {
+          this.#handleClose();
+        }
+
         this.#attachPort(originalMessage.ports[0]);
         this.connected = true;
         this.#ack(message.id);
