@@ -12,7 +12,11 @@ const ChannelMessenger = class {
 
   constructor(options = {}) {
     this.options = {
-      timeout: 5000,
+      timeout: 2000,
+      connection: {
+        retries: 10,
+        delay: 500,
+      },
       ...options
     }
 
@@ -24,29 +28,40 @@ const ChannelMessenger = class {
     this.connected = false;
   }
 
-  connect(target, origin = '*') {
-    if (!target?.contentWindow || typeof target.contentWindow.postMessage !== 'function') {
-      return Promise.reject(new Error('Invalid target: expected an iframe element with contentWindow'));
+  connect(target, origin='*') {
+    const { retries, delay } = this.options.connection;
+
+    if (!target?.contentWindow?.postMessage) {
+      return Promise.reject(new Error('Invalid target'));
     }
+    const attempt = (n) => {
+      const channel = new MessageChannel();
+      const message = this.#buildMessage(null, ChannelMessenger.opcodes.CONNECT);
 
-    const channel = new MessageChannel();
-    const message = this.#buildMessage(null, ChannelMessenger.opcodes.CONNECT);
+      this.#attachPort(channel.port1);
+  
+      try {
+        target.contentWindow.postMessage(message, origin, [channel.port2]);
+      } catch (err) {
+        this.#detachPort();
 
-    this.#attachPort(channel.port1);
+        return Promise.reject(err);
+      }
+  
+      return this.#ackPromise(message).then(() => {
+        this.connected = true;
+      }).catch((err) => {
+        if (this.port === channel.port1) {
+          this.#detachPort();
+        }
 
-    try {
-      target.contentWindow.postMessage(message, origin, [channel.port2]);
-    } catch (err) {
-      this.port = null;
+        if (n >= retries) throw err;
 
-      return Promise.reject(err);
-    }
-
-    return this.#ackPromise(message).then((message) => {
-      this.connected = true;
-
-      return message;
-    });
+        return new Promise(res => setTimeout(res, delay)).then(() => attempt(n + 1));
+      });
+    };
+  
+    return attempt(0);
   }
 
   close() {
@@ -131,12 +146,16 @@ const ChannelMessenger = class {
     this.port.onmessage = this.#handleMessage.bind(this);
     this.port.onmessageerror = this.#handleError.bind(this);
   }
+  
+  #detachPort() {
+    this.port?.close();
+    this.port = null;
+  }
 
   #handleClose() {
-    this.port.close();
+    this.#detachPort();
     this.connected = false;
     this.listeners.ack = {};
-    this.port = null;
   }
 
   #handleMessage(originalMessage) {
