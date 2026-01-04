@@ -32,14 +32,18 @@ const ChannelMessenger = class {
     const channel = new MessageChannel();
     const message = this.#buildMessage(null, ChannelMessenger.opcodes.CONNECT);
 
+    this.#attachPort(channel.port1);
+
     try {
       target.contentWindow.postMessage(message, origin, [channel.port2]);
     } catch (err) {
+      this.port = null;
+
       return Promise.reject(err);
     }
 
     return this.#ackPromise(message).then((message) => {
-      this.#handleConnect(channel.port1);
+      this.connected = true;
 
       return message;
     });
@@ -120,11 +124,10 @@ const ChannelMessenger = class {
     });
   }
 
-  #handleConnect(port) {
+  #attachPort(port) {
     this.port = port;
     this.port.onmessage = this.#handleMessage.bind(this);
     this.port.onmessageerror = this.#handleError.bind(this);
-    this.connected = true;
   }
 
   #handleClose() {
@@ -137,7 +140,8 @@ const ChannelMessenger = class {
 
     switch (message.opcode) {
       case ChannelMessenger.opcodes.CONNECT:
-        this.#handleConnect(originalMessage.ports[0]);
+        this.#attachPort(originalMessage.ports[0]);
+        this.connected = true;
         this.#ack(message.id);
         break;
       case ChannelMessenger.opcodes.CLOSE:
