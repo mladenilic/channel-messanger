@@ -4,7 +4,7 @@
   "description": "MessageChannel wrapper with simpler API, message acknowledgement and message buffering.",
   "main": "lib/channel-messenger.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "npm run build && node --test test/*.test.mjs",
     "build": "babel src -d lib"
   },
   "author": "Mladen Ilic",
@@ -14,8 +14,8 @@
   },
   "license": "ISC",
   "devDependencies": {
-    "@babel/cli": "^7.18.10",
-    "@babel/core": "^7.19.0",
-    "@babel/preset-env": "^7.19.0"
+    "@babel/cli": "^7.28.3",
+    "@babel/core": "^7.28.5",
+    "@babel/preset-env": "^7.28.5"
   }
 }
