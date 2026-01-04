@@ -28,28 +28,30 @@ const ChannelMessenger = class {
     const channel = new MessageChannel();
     const message = this.#buildMessage(null, ChannelMessenger.opcodes.CONNECT);
 
-    target.contentWindow.postMessage(message, origin, [channel.port2]);
-    this.#handleConnect(channel.port1);
+    try {
+      target.contentWindow.postMessage(message, origin, [channel.port2]);
+      this.#handleConnect(channel.port1);
+    } catch (err) {
+      return Promise.reject(err);
+    }
 
     return this.#ackPromise(message);
   }
 
   close() {
     if (!this.connected) {
-      throw new Error('Cannot close connection. Not connected.');
+      return Promise.reject(new Error('Not connected'));
     }
 
-    return this.send(null, ChannelMessenger.opcodes.CLOSE).then(id => {
+    return this.send(null, ChannelMessenger.opcodes.CLOSE).then(message => {
       this.#handleClose();
 
-      return id;
+      return message;
     })
   }
 
   send(payload, opcode) {
-    const message = this.#buildMessage(payload, opcode);
-
-    return this.#send(message);
+    return this.#send(this.#buildMessage(payload, opcode));
   }
 
   waitForConnection(target) {
@@ -74,7 +76,7 @@ const ChannelMessenger = class {
 
   #send(message) {
     if (!this.connected) {
-      return Promise.reject('Not connected')
+      return Promise.reject(new Error('Not connected'));
     }
 
     this.port.postMessage(message);
@@ -87,13 +89,13 @@ const ChannelMessenger = class {
 
   #ackPromise(message) {
     return new Promise((resolve, reject) => {
-      if (!message.opcode === ChannelMessenger.opcodes.ACK) {
+      if (message.opcode === ChannelMessenger.opcodes.ACK) {
         return resolve(message);
       }
 
       let timeout = setTimeout(() => {
         delete this.listeners.ack[message.id];
-        reject('ACK not received');
+        reject(new Error('ACK not received'));
       }, this.options.timeout);
 
       this.listeners.ack[message.id] = () => {
