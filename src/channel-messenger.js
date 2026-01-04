@@ -25,17 +25,24 @@ const ChannelMessenger = class {
   }
 
   connect(target, origin = '*') {
+    if (!target?.contentWindow || typeof target.contentWindow.postMessage !== 'function') {
+      return Promise.reject(new Error('Invalid target: expected an iframe element with contentWindow'));
+    }
+
     const channel = new MessageChannel();
     const message = this.#buildMessage(null, ChannelMessenger.opcodes.CONNECT);
 
     try {
       target.contentWindow.postMessage(message, origin, [channel.port2]);
-      this.#handleConnect(channel.port1);
     } catch (err) {
       return Promise.reject(err);
     }
 
-    return this.#ackPromise(message);
+    return this.#ackPromise(message).then((message) => {
+      this.#handleConnect(channel.port1);
+
+      return message;
+    });
   }
 
   close() {
@@ -55,15 +62,21 @@ const ChannelMessenger = class {
   }
 
   waitForConnection(target) {
-    return new Promise(resolve => {
-      target.addEventListener('message', message => {
-        if (this.connected) return;
+    return new Promise((resolve) => {
+      const handler = (event) => {
+        if (!this.connected) {
+          this.#handleMessage(event);
+        }
 
-        this.#handleMessage(message);
+        if (this.connected) {
+          cleanup();
+          resolve();
+        }
+      };
 
-        if (this.connected) resolve();
-      });
-    })
+      const cleanup = () => target.removeEventListener('message', handler);
+      target.addEventListener('message', handler);
+    });
   }
 
   onMessage(listener) {
