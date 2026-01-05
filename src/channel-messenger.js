@@ -12,12 +12,14 @@ const ChannelMessenger = class {
 
   constructor(options = {}) {
     this.options = {
-      timeout: 5000,
-      ack: false,
+      timeout: 20,
+      connection: {
+        retries: 5,
+        delay: 20,
+      },
       ...options
     }
 
-    this.messageBuffer = [];
     this.listeners = {
       global: [],
       ack: {},
@@ -26,44 +28,76 @@ const ChannelMessenger = class {
     this.connected = false;
   }
 
-  connect(target, origin = '*') {
-    const channel = new MessageChannel();
-    const message = this.#buildMessage(null, ChannelMessenger.opcodes.CONNECT);
+  connect(target, origin='*') {
+    const { retries, delay } = this.options.connection;
 
-    target.contentWindow.postMessage(message, origin, [channel.port2]);
-    this.#handleConnect(channel.port1);
+    if (!target?.contentWindow?.postMessage) {
+      return Promise.reject(new Error('Invalid target'));
+    }
+    const attempt = (n) => {
+      const channel = new MessageChannel();
+      const message = this.#buildMessage(null, ChannelMessenger.opcodes.CONNECT);
 
-    return this.#ackPromise(message);
+      this.#attachPort(channel.port1);
+  
+      try {
+        target.contentWindow.postMessage(message, origin, [channel.port2]);
+      } catch (err) {
+        this.#detachPort();
+
+        return Promise.reject(err);
+      }
+  
+      return this.#ackPromise(message).then(() => {
+        this.connected = true;
+      }).catch((err) => {
+        if (this.port === channel.port1) {
+          this.#detachPort();
+        }
+
+        if (n >= retries) throw err;
+
+        return new Promise(res => setTimeout(res, delay)).then(() => attempt(n + 1));
+      });
+    };
+  
+    return attempt(0);
   }
 
   close() {
     if (!this.connected) {
-      throw new Error('Cannot close connection. Not connected.');
+      return Promise.reject(new Error('Not connected'));
     }
 
-    return this.send(null, ChannelMessenger.opcodes.CLOSE).then(id => {
+    return this.send(null, ChannelMessenger.opcodes.CLOSE).then(message => {
       this.#handleClose();
 
-      return id;
+      return message;
     })
   }
 
   send(payload, opcode) {
-    const message = this.#buildMessage(payload, opcode);
-
-    return this.#send(message);
+    return this.#send(this.#buildMessage(payload, opcode));
   }
 
   waitForConnection(target) {
-    return new Promise(resolve => {
-      target.addEventListener('message', message => {
-        if (this.connected) return;
+    if (this.connected) return Promise.reject(new Error('Already connected'));
 
-        this.#handleMessage(message);
+    return new Promise((resolve) => {
+      const handler = (event) => {
+        if (!this.connected) {
+          this.#handleMessage(event);
+        }
 
-        if (this.connected) resolve();
-      });
-    })
+        if (this.connected) {
+          cleanup();
+          resolve();
+        }
+      };
+
+      const cleanup = () => target.removeEventListener('message', handler);
+      target.addEventListener('message', handler);
+    });
   }
 
   onMessage(listener) {
@@ -75,32 +109,27 @@ const ChannelMessenger = class {
   }
 
   #send(message) {
-    if (this.connected) {
-      this.port.postMessage(message);
-    } else {
-      this.messageBuffer.push(message);
+    if (!this.connected) {
+      return Promise.reject(new Error('Not connected'));
     }
 
+    this.port.postMessage(message);
     return this.#ackPromise(message);
   }
 
   #ack(id) {
-    if (!this.options.ack) {
-      return;
-    }
-
     this.send(id, ChannelMessenger.opcodes.ACK);
   }
 
   #ackPromise(message) {
     return new Promise((resolve, reject) => {
-      if (!this.options.ack || message.opcode === ChannelMessenger.opcodes.ACK) {
+      if (message.opcode === ChannelMessenger.opcodes.ACK) {
         return resolve(message);
       }
 
       let timeout = setTimeout(() => {
         delete this.listeners.ack[message.id];
-        reject('ACK not received');
+        reject(new Error('ACK not received'));
       }, this.options.timeout);
 
       this.listeners.ack[message.id] = () => {
@@ -112,20 +141,21 @@ const ChannelMessenger = class {
     });
   }
 
-  #handleConnect(port) {
+  #attachPort(port) {
     this.port = port;
     this.port.onmessage = this.#handleMessage.bind(this);
     this.port.onmessageerror = this.#handleError.bind(this);
-    this.connected = true;
-
-    while(this.messageBuffer.length > 0) {
-      this.#send(this.messageBuffer.shift()).catch(this.#handleError);
-    }
+  }
+  
+  #detachPort() {
+    this.port?.close();
+    this.port = null;
   }
 
   #handleClose() {
-    this.port.close();
+    this.#detachPort();
     this.connected = false;
+    this.listeners.ack = {};
   }
 
   #handleMessage(originalMessage) {
@@ -133,7 +163,12 @@ const ChannelMessenger = class {
 
     switch (message.opcode) {
       case ChannelMessenger.opcodes.CONNECT:
-        this.#handleConnect(originalMessage.ports[0]);
+        if (this.connected) {
+          this.#handleClose();
+        }
+
+        this.#attachPort(originalMessage.ports[0]);
+        this.connected = true;
         this.#ack(message.id);
         break;
       case ChannelMessenger.opcodes.CLOSE:

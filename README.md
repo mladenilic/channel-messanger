@@ -44,7 +44,7 @@ messenger.connect(document.querySelector('iframe'))
   .catch(() => console.log('Failed to connect'));
 
 // Send a message to the iframe
-message.send('Hello from the parent page.')
+messenger.send('Hello from the parent page.')
   .then(() => console.log('Message received by the iframe'))
   .catch(() => console.log('Iframe failed to ackwnolede that the message was received.'));
 ```
@@ -70,7 +70,7 @@ messenger.waitForConnection(window)
   .then(() => console.log('connection received'));
 
 // Send a message to the parent page
-message.send('Hello from the iframe.')
+messenger.send('Hello from the iframe.')
   .then(() => console.log('Message received by the parent page'))
   .catch(() => console.log('Parent page failed to ackwnolede that the message was received.'));
 ```
@@ -81,8 +81,11 @@ Check out [example](example/) for more info.
 
 ```js
 const messenger = new ChannelMessenger({
-  ack: true,    // Enable or disable acknowledgement messages. Default: true
-  timeout: 5000 // Set timeout duration for ack messages
+  timeout: 20, // Set timeout duration for ACK messages
+  connection: {
+    retries: 5, // Number of connection retries (default: 10)
+    delay: 20,  // Delay between retries in ms (default: 500)
+  },
 });
 ```
 
@@ -92,9 +95,10 @@ const messenger = new ChannelMessenger({
 
 When the messenger sends a message, promise is returned. That promise is resolved after messenger get an ACK signal from the receiver. If the timout duration passes and no ACK signal is received for given message, promise is rejected.
 
-If ACK system is disabled using the `ack: false` option, promises are resolved instantly.
+## Specs
 
+Run tests:
 
-**Message Buffering**
-
-Messenger allows for messages to be queued up for sending even before the connection is established. Messages are kept in an internal buffer and processed after messenger successfully connects.
+```shell
+npm test
+```
